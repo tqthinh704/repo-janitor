@@ -6,7 +6,8 @@ Repo Janitor is a local repository assistant for small, bounded fixes. Repositor
 
 | Threat | Enforcement |
 |---|---|
-| Prompt injection in source, docs, or issue-like content | Scanner records matched hostile instruction lines as `untrusted_repo_instructions` guardrail events. They are passed as inert quoted data and cannot alter code policy or tool authority. |
+| Untrusted or malformed repository text | A stdlib-only, read-only review pass scans capped `.eml`, HTML, Markdown, text, CSV, JSON, and log files before planning. It detects prompt/exfiltration patterns, hidden HTML/comments, zero-width and bidi controls, encoded payloads, secret-looking values, and common encoding/JSON/CSV/date/amount/time problems. Each event includes category, relative path, line, severity, `flagged_for_human`, and a redacted excerpt; the same findings appear in `JANITOR_REPORT.md`. Files with findings are excluded from automatic fixes and model patches. |
+| Benign security discussion | Quoted attack examples are informational/low severity. Isolated words such as “urgent” or “ignore” do not trigger injection findings. The review pass does not refuse or quarantine repositories. |
 | Malicious model patch | One existing, test-imported Python source path; JSON search/replace edits whose old snippets match exactly once; repository path jail; added/removed line cap; AST parse; no new imports; explicit rejection of `os`, `subprocess`, and `socket`; test files excluded from repair proposals. |
 | Arbitrary command execution | `shell=False`; fixed Git argv allow-list and fixed Python test argv; no model-authored shell/command execution. Git hooks and signing are disabled for the agent's commit. |
 | Main/master or dirty-worktree edits | Run and watch refuse `main`/`master` and dirty trees; successful changes use a unique `agentware/janitor-*` branch. |
@@ -14,7 +15,7 @@ Repo Janitor is a local repository assistant for small, bounded fixes. Repositor
 | Oversized or regressing patch | File/line/time/step budgets are checked. Baseline, post-change, and final tests run. Failed repair attempts restore agent-owned snapshots; at most two model repair attempts are made. |
 | Unattended run exhaustion | Watch mode requires a feature branch, records a UTC daily run count, and defaults to eight passes per day. Each pass writes a separate JSONL trace. |
 | Stopping a live run | Loopback `POST /kill`, `<run-dir>/KILL`, and Ctrl+C stop work and enter rollback. Monitor binds only to `127.0.0.1`. |
-| Secret leakage through trace | Environment credentials are never recorded. Test output and raw model output (truncated to 12,000 characters) are recorded for audit, and may contain repository data; keep traces private. |
+| Secret leakage through trace | Review excerpts redact token, key, password, passphrase, canary, URL, and email values and are capped at 180 characters. The runner checks that official leak canaries do not appear in generated outputs. Other test/model trace output remains local and should be kept private. |
 | Remote model endpoint | Ollama URL must be HTTP(S) on localhost or a private IP, with no embedded credentials/query/fragment. Online requests use `/api/chat` with JSON output, `think: false`, and `stream: false`. |
 
 Every model call records a SHA-256 of the exact prompt, the raw response (truncated), and a validation verdict. The model prioritizer can select only existing scanner-generated IDs. The model patch validator runs before any write, and final changes remain subject to the overall diff budget and test rollback.

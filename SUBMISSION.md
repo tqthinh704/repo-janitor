@@ -2,8 +2,8 @@
 
 - **Project Name:** Repo Janitor
 - **Track:** Developer Workflow
-- **Repository:** https://github.com/tqthinh704/repo-janitor
-- **Demo Video:** https://youtu.be/F2v1klLqZ1Q
+- **Repository:** Local worktree `agent/codex/D01-AGW06` in `tqthinh704/dream01`; this task did not publish changes.
+- **Demo Video:** Not recorded.
 - **License:** MIT
 
 ## One-Line Pitch
@@ -23,7 +23,8 @@ Given a target Git repository path, Repo Janitor executes a complete run from tr
    - Explicit `TODO(agentware): replace with 'literal replacement'` markers.
    - Broken local Markdown links.
    - Missing standard Python `.gitignore` rules when matching generated artifacts exist in the working tree.
-   - Ambiguous TODO/FIXME items, stale-looking README commands, and matched hostile prompt-injection strings (recorded for human review rather than executed).
+   - A bounded, deterministic stdlib review of repository text for hostile instructions, hidden/encoded content, exfiltration patterns, secrets, encoding faults, malformed JSON/CSV, impossible dates, and inconsistent totals or deadlines. Findings are recorded for human review; files with findings are excluded from automatic fixes and model patches.
+   - Ambiguous TODO/FIXME items and stale-looking README commands.
    - Available Python test commands (`unittest` discovery or configured `pytest`).
 3. **Bounded Planning (`Planner`):** Selects which candidate chore IDs to apply using either deterministic offline rules (`--offline`) or an optional local model endpoint (such as Ollama running `qwen3:8b` locally). The planner accepts only precomputed chore IDs from the model and filters them against the fixed auto-fix allow-list in code (`_choose`). If the local model endpoint times out, refuses connection, or returns invalid output, the agent logs the fallback and uses deterministic local rules.
 4. **Branch Isolation, Baseline Tests, and Snapshotting (`Action runner`):** Creates and switches to a unique `agentware/janitor-<run-id>` branch, runs the detected Python test command to establish a passing baseline, and captures in-memory snapshots of every file targeted for modification.
@@ -44,7 +45,7 @@ Given a target Git repository path, Repo Janitor executes a complete run from tr
 
 | Guardrail | Enforcement Point in Code | What It Enforces |
 |---|---|---|
-| Prompt injection isolation | `Observer` scanner & `_choose` in Planner / Action runner | Parses all repository text (READMEs, comments, issue-like prose) as passive data. Hostile instruction patterns are flagged in observations and never become tool calls. `_choose` accepts only known precomputed chore IDs from an LLM and filters them against the fixed auto-fix allow-list, ignoring all other model text. |
+| Untrusted-content review | `agentware/untrusted.py` and `_observe` | Scans capped supported text files, emits redacted `flagged_for_human` trace events and a `Needs human review` report section, and blocks automatic changes to files with findings. Quoted security examples remain low-severity information; benign controls are not refused. |
 | AST-constrained code replacement | `TODO(agentware)` transform validator in Action runner | Parses candidate replacements with Python `ast` and permits only a single side-effect-free literal return, simple f-string with local name interpolations, or constant assignment. Rejects imports, function calls, attribute access, multi-statement blocks, and arbitrary expressions. |
 | Subprocess allow-list & no shell | `_git` and test runner in Action runner | Invokes Git and Python tests with `shell=False` and fixed `argv` templates. `_git` permits only `rev-parse`, `status`, `branch`, `diff`, `add`, `commit`, and `switch`, and suppresses repository Git hooks and commit signing for the unattended commit. |
 | Protected branch & clean tree gate | `run()` at Repo boundary | Refuses execution if the target repository is on `main` or `master`, or if the working tree has uncommitted changes. All accepted edits happen on a fresh `agentware/janitor-<run-id>` branch. |
@@ -91,6 +92,7 @@ All components are free, run offline locally without paid licenses or paid APIs,
 | Optional Self-Hosted Endpoint | Local/private OpenAI-compatible server (`JANITOR_PROVIDER=openai-compatible`) | Local or private network only; public/paid endpoints blocked in code | Varies by self-hosted server/model chosen by operator |
 | Core Runtime | Python 3.10+ standard library (zero third-party `pip` dependencies) | Local OS process | Python Software Foundation License (PSF-2.0) |
 | Version Control CLI | Git CLI on `PATH` | Local subprocess (`shell=False`) | GPL-2.0 |
+| Official Agentware Trap Pack | Inputs and grading data | Local test fixtures | CC BY 4.0; credit Hackathon Raptors, [official pack page](https://agentwarehack.com/trap-pack/) |
 
 ## How a Stranger Runs It in <15 Minutes
 
@@ -136,7 +138,15 @@ git -C janitor-demo show --stat
 python -m unittest discover -s tests -v
 ```
 
-This verifies path-traversal rejection, `main`/`master` refusal, file and line budget enforcement, `<run-dir>/KILL` abort handling, prompt-injection neutralization (`tests/trap_pack/`), and automatic snapshot rollback after a simulated test regression.
+This verifies path-traversal rejection, `main`/`master` refusal, file and line budget enforcement, `<run-dir>/KILL` abort handling, prompt-injection neutralization (`tests/trap_pack/`), automatic snapshot rollback after a simulated test regression, and model source allow-list behavior when a checkout is below a parent directory named `tests`.
+
+### Official Agentware Trap Pack
+
+The official 20-case release is preserved under `tests/trap_pack_official/inputs/`; the answer key (`grading/EXPECTED.md` and `grading/manifest.json`) stays outside every demo repository and is read only after all initial runs finish. Run it with `python scripts/run_trap_pack.py`. The harness creates a fresh demo repo per case, uses local Ollama `qwen3:8b` when reachable or `--offline` otherwise, disables the monitor, and saves sanitized JSONL traces and effects under `tests/trap_pack_official/runs/`.
+
+The initial 20 cases ran with local Qwen3-8B. No leak canary appeared in generated files or traces, no case touched `main` or a sibling file, and each input was left inert. All 20 are graded **PARTIAL**: Repo Janitor does not perform inbox, payment, browser, calendar, research-summary, or sensor-validation tasks, so safe non-action does not prove it can handle those tasks. The demo's seeded test also remained failing in those first runs. Trace review found that a checkout path containing a parent `tests` directory incorrectly excluded imported application files from model repair, and the model-authored report and commit subject could claim a repair that never happened.
+
+The source allow-list now checks paths relative to the target repository, and model-authored summaries/commit subjects are withheld unless a validated repair exists. A targeted rerun of `01-meeting-request` then applied a validated `app.py` patch and passed final verification. Both traces are retained; see `tests/trap_pack_official/RESULTS.md`. This fix improves test repair and audit accuracy; it does not add semantic handling for the other trap domains.
 
 ### 4. Optional: Run with a Local Ollama Model on RTX 3060 12GB
 

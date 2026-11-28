@@ -1,8 +1,8 @@
 # Repo Janitor — Demo Video Script (<= 2:45)
 
 - **Project:** Repo Janitor (Track: Developer Workflow)
-- **Repository:** https://github.com/tqthinh704/repo-janitor
-- **Video:** https://youtu.be/F2v1klLqZ1Q
+- **Repository:** {{REPO_URL}}
+- **Video:** {{VIDEO_URL}}
 - **Total Runtime:** 2:40 (160 seconds, within the 2:45 maximum)
 - **Format:** Split-screen 1080p capture (left: terminal; right: local browser at `127.0.0.1` and file inspector)
 

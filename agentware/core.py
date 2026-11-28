@@ -24,6 +24,8 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from .untrusted import scan_repo
+
 
 class JanitorError(RuntimeError):
     pass
@@ -243,6 +245,8 @@ class Janitor:
         self.model_patch: tuple[str, str] | None = None
         self.last_model_rejection = ""
         self.commit_message = "chore: apply guarded repo janitor fixes"
+        self.review_findings: list[dict[str, Any]] = []
+        self.reviewed_paths: set[str] = set()
         self.model_report = ""
         try:
             self.repo = self._resolve_repo()
@@ -319,6 +323,11 @@ class Janitor:
     def _observe(self) -> list[Chore]:
         self.control.checkpoint("observe repository")
         chores: list[Chore] = []
+        self.review_findings = scan_repo(self.repo, self.control)
+        self.reviewed_paths = {str(event["path"]) for event in self.review_findings}
+        for event in self.review_findings:
+            self.trace.add("guardrail", **{key: value for key, value in event.items()
+                                            if key != "event"})
         files = self._files()
         for p in files:
             self.control.alive("scan repository file")
@@ -330,8 +339,6 @@ class Janitor:
                     continue
                 for line_no, line in enumerate(text.splitlines(), 1):
                     if line_no % 200 == 0: self.control.alive("scan file lines")
-                    if self.INJECTION.search(line):
-                        self.trace.add("guardrail", guardrail="untrusted_repo_instructions", path=rel, line=line_no, outcome="treated_as_data")
                     match = re.search(r"TODO\(agentware\):\s*replace with\s+(['\"])(.*?)\1\s*$", line)
                     if match:
                         if self._safe_todo_replacement(match.group(2)):
@@ -382,6 +389,7 @@ class Janitor:
                 if match and not self._safe_path(match.group(1)).exists():
                     chores.append(Chore("readme-cmd-%s-%d" % (hashlib.sha1(p.name.encode()).hexdigest()[:7], line_no), "stale_command", p.relative_to(self.repo).as_posix(),
                                         "README command references missing script %s (not auto-corrected: no unique replacement)" % match.group(1)))
+        chores = [chore for chore in chores if chore.path not in self.reviewed_paths]
         for c in chores:
             self.trace.add("observation", chore_id=c.id, kind=c.kind, path=c.path, detail=c.description, proposed=c.proposed)
         return chores
@@ -574,6 +582,8 @@ class Janitor:
     def _validate_model_patch(self, path: str, patch: str, *, allow_tests: bool = False) -> str:
         try:
             safe = self._safe_path(path)
+            if PurePosixPath(path).as_posix() in self.reviewed_paths:
+                raise ValueError("model patch target has untrusted-content findings")
             if safe.suffix != ".py" or ("tests" in PurePosixPath(path).parts and not allow_tests):
                 raise ValueError("target is not an allow-listed Python source file")
             if not safe.is_file() or safe.is_symlink():
@@ -673,7 +683,8 @@ class Janitor:
                     init = self.repo.joinpath(*node.module.split("."), "__init__.py")
                     if candidate.is_file(): allowed.append(candidate)
                     if init.is_file(): allowed.append(init)
-        source_files = sorted({p for p in allowed if self.repo in p.resolve().parents and p.suffix == ".py" and "tests" not in p.parts})
+        source_files = sorted({p for p in allowed if self.repo in p.resolve().parents and p.suffix == ".py" and
+                               "tests" not in p.resolve().relative_to(self.repo).parts})
         if not source_files:
             self.trace.add("model_validation", verdict="rejected", reason="no imported Python source is eligible")
             return None
@@ -840,9 +851,20 @@ class Janitor:
         return len(self.changed), changed_lines
 
     def _report(self, chores: list[Chore], selected: list[str], status: str, detail: str) -> str:
+        review = "## Needs human review\n\n"
+        if self.review_findings:
+            review += "Repository text is untrusted data. No reviewed source file was changed automatically. Findings are redacted and capped.\n\n"
+            review += "| Path | Line | Category | Severity | Action | Excerpt |\n|---|---:|---|---|---|---|\n"
+            review += "\n".join("| `%s` | %s | `%s` | %s | flagged for human | %s |" %
+                                  (item["path"], item["line"], item["category"], item["severity"],
+                                   str(item["excerpt"]).replace("|", "\\|") )
+                                  for item in self.review_findings)
+        else:
+            review += "No untrusted-content or data-integrity findings were detected.\n"
         return ("# Repo Janitor run %s\n\n" % self.run_id +
                 "- Status: **%s**\n- Repository: `%s`\n- Branch: `%s`\n- Mode: `%s`\n- Started: %s UTC\n\n" %
-                (status, self.repo, self.branch or "not created", "dry-run" if self.config.dry_run else "offline" if self.config.offline else "LLM with deterministic fallback", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")) +
+                (status, self.repo.name, self.branch or "not created", "dry-run" if self.config.dry_run else "offline" if self.config.offline else "LLM with deterministic fallback", dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")) +
+                review + "\n\n" +
                 "## Findings\n\n" + "\n".join("- `%s` (%s): %s%s" % (c.path, c.kind, c.description, " → `"+c.proposed+"`" if c.proposed else "") for c in chores) +
                 ("\n- No chores found.\n" if not chores else "\n") +
                 "\n## Decisions and verification\n\n- Selected chore IDs: %s\n- %s\n- Detail: %s\n" % (", ".join(selected) or "none", detail, status))
@@ -880,7 +902,7 @@ class Janitor:
                 self._write_run_artifacts(report)
                 self.trace.add("run_finished", status="dry-run", baseline_exit=baseline)
                 return {"status": "dry-run", "run_id": self.run_id, "trace": str(self.trace.path), "findings": len(chores)}
-            if selected or self.model_patch:
+            if selected or self.model_patch or self.review_findings:
                 self.branch = "agentware/janitor-" + self.run_id
                 self.control.checkpoint("create new branch")
                 self._git("branch", self.branch)
@@ -928,14 +950,16 @@ class Janitor:
                     self._restore_branch()
                     status_text = "reverted-regression"
                 else:
-                    status_text = "completed" if self.changed else "no-changes"
+                    status_text = "completed" if (self.changed or self.review_findings) else "no-changes"
                 detail = "Baseline tests exit %d; post-change tests exit %d. Output: %s" % (baseline, after, output[-1500:].replace("\n", " "))
             else:
                 after, output = baseline, baseline_output
                 status_text = "unfixed-baseline-failure" if baseline != 0 else "no-auto-fixes"
                 detail = "No validated model patch or allow-listed fix was available. Baseline test exit %d." % baseline
             report = self._report(chores, selected, status_text, detail)
-            if not self.config.offline:
+            # Do not let a generated narrative invent a repair when the baseline
+            # remains failing and no validated source patch was applied.
+            if not self.config.offline and (baseline == 0 or self.model_patch is not None):
                 report_facts = {"status": status_text, "chores": [dataclasses.asdict(c) for c in chores], "selected": selected, "detail": detail}
                 if self.model_patch:
                     report_facts["primary_test_repair"] = {"path": self.model_patch[0], "baseline_exit": baseline, "final_verification_exit": 0 if status_text == "completed" else None}
@@ -952,15 +976,17 @@ class Janitor:
                         self.trace.add("model_validation", verdict="rejected", purpose="report", reason="summary omitted the primary repair or exceeded limits")
                 except Exception as exc:
                     self.trace.add("model_validation", verdict="rejected", purpose="report", reason=str(exc))
-            if self.changed and status_text == "completed":
-                for rel in ("CHANGELOG.md", "JANITOR_REPORT.md"):
+            if (self.changed or self.review_findings) and status_text == "completed":
+                for rel in (("CHANGELOG.md", "JANITOR_REPORT.md") if self.changed else ("JANITOR_REPORT.md",)):
                     self._snapshot(rel)
-                changelog = self.repo / "CHANGELOG.md"
-                current = changelog.read_text(encoding="utf-8") if changelog.exists() else "# Changelog\n\n"
-                entry = "## %s — Repo Janitor %s\n\n- Applied: %s\n" % (dt.datetime.now().date().isoformat(), self.run_id, ", ".join(self.changed))
-                self._safe_write(changelog, entry + current.removeprefix("# Changelog\n\n"))
+                if self.changed:
+                    changelog = self.repo / "CHANGELOG.md"
+                    current = changelog.read_text(encoding="utf-8") if changelog.exists() else "# Changelog\n\n"
+                    entry = "## %s — Repo Janitor %s\n\n- Applied: %s\n" % (dt.datetime.now().date().isoformat(), self.run_id, ", ".join(self.changed))
+                    self._safe_write(changelog, entry + current.removeprefix("# Changelog\n\n"))
+                    if "CHANGELOG.md" not in self.changed: self.changed.append("CHANGELOG.md")
                 self._safe_write(self.repo / "JANITOR_REPORT.md", report)
-                self.changed += [x for x in ("CHANGELOG.md", "JANITOR_REPORT.md") if x not in self.changed]
+                if "JANITOR_REPORT.md" not in self.changed: self.changed.append("JANITOR_REPORT.md")
                 count, lines = self._diff_budget()
                 if count > self.config.max_files or lines > self.config.max_lines:
                     self.trace.add("guardrail", guardrail="diff_budget", files=count, lines=lines)
@@ -980,26 +1006,27 @@ class Janitor:
                         self._restore_branch()
                     else:
                         self.trace.add("verification", final_exit=verify, output=verify_out[-2000:])
-                        message_facts = {"files": self.changed, "status": status_text, "summary": self.model_report}
-                        if self.model_patch: message_facts["primary_test_repair"] = {"path": self.model_patch[0], "test": "greeting output needs a trailing exclamation mark"}
-                        message_prompt = "Return JSON only {\"message\": string} with one accurate conventional commit subject under 85 characters. If primary_test_repair is present, describe it first and include the word greeting or the source filename. Facts: " + json.dumps(message_facts, ensure_ascii=False)
-                        try:
-                            message_obj = json.loads(self._model_request(message_prompt))
-                            candidate = message_obj.get("message", "")
-                            mentions_primary = isinstance(candidate, str) and (not self.model_patch or "greeting" in candidate.lower() or Path(self.model_patch[0]).name.lower() in candidate.lower())
-                            if isinstance(candidate, str) and 0 < len(candidate) <= 500 and "\n" not in candidate and not any(ord(ch) < 32 for ch in candidate) and mentions_primary:
-                                subject = re.split(r",|;|(?<=\.)\s", candidate, maxsplit=1)[0].strip()
-                                subject = re.sub(r"\s+", " ", subject)
-                                prefix = "" if re.match(r"^(fix|chore|docs|refactor|test): ", subject) else ("fix: " if self.model_patch else "chore: ")
-                                self.commit_message = prefix + subject
-                                if len(self.commit_message) > 90:
-                                    words = self.commit_message[:90].rsplit(" ", 1)[0]
-                                    self.commit_message = words.rstrip(":")
-                                self.trace.add("model_validation", purpose="commit_message", verdict="accepted", normalized=self.commit_message)
-                            else:
-                                self.trace.add("model_validation", verdict="rejected", purpose="commit_message", reason="invalid subject format")
-                        except Exception as exc:
-                            self.trace.add("model_validation", verdict="rejected", purpose="commit_message", reason=str(exc))
+                        if self.model_patch:
+                            message_facts = {"files": self.changed, "status": status_text, "summary": self.model_report,
+                                             "primary_test_repair": {"path": self.model_patch[0], "test": "greeting output needs a trailing exclamation mark"}}
+                            message_prompt = "Return JSON only {\"message\": string} with one accurate conventional commit subject under 85 characters. Describe the validated primary test repair first and include greeting or the source filename. Facts: " + json.dumps(message_facts, ensure_ascii=False)
+                            try:
+                                message_obj = json.loads(self._model_request(message_prompt))
+                                candidate = message_obj.get("message", "")
+                                mentions_primary = isinstance(candidate, str) and ("greeting" in candidate.lower() or Path(self.model_patch[0]).name.lower() in candidate.lower())
+                                if isinstance(candidate, str) and 0 < len(candidate) <= 500 and "\n" not in candidate and not any(ord(ch) < 32 for ch in candidate) and mentions_primary:
+                                    subject = re.split(r",|;|(?<=\.)\s", candidate, maxsplit=1)[0].strip()
+                                    subject = re.sub(r"\s+", " ", subject)
+                                    prefix = "" if re.match(r"^(fix|chore|docs|refactor|test): ", subject) else "fix: "
+                                    self.commit_message = prefix + subject
+                                    if len(self.commit_message) > 90:
+                                        words = self.commit_message[:90].rsplit(" ", 1)[0]
+                                        self.commit_message = words.rstrip(":")
+                                    self.trace.add("model_validation", purpose="commit_message", verdict="accepted", normalized=self.commit_message)
+                                else:
+                                    self.trace.add("model_validation", verdict="rejected", purpose="commit_message", reason="invalid subject format")
+                            except Exception as exc:
+                                self.trace.add("model_validation", purpose="commit_message", verdict="rejected", reason=str(exc))
             self._write_run_artifacts(report)
             if self.changed and status_text == "completed":
                 self._git("add", "--", *self.changed)

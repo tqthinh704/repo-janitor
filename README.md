@@ -29,6 +29,8 @@ Offline mode can apply only the explicit TODO, broken-link, and generated-file i
 
 ## Model behavior
 
+Before planning, a deterministic standard-library review pass reads supported repository text files (`.eml`, `.html`, `.htm`, `.md`, `.txt`, `.csv`, `.json`, `.log`) up to 1 MB each. It flags injection and exfiltration patterns, hidden HTML, invisible Unicode, decodable long base64/hex payloads, secret-looking values, and common text/CSV/JSON integrity problems. Findings include relative path, line, category, severity, action, and a redacted excerpt in the trace and in `JANITOR_REPORT.md` under **Needs human review**. Files with findings are excluded from automatic fixes and model patches. The pass never edits, quarantines, or refuses reviewed content. Quoted security examples are low-severity information; isolated words such as “urgent” or “ignore” do not trigger an injection finding.
+
 Online mode calls `http://localhost:11434/api/chat` with `format: "json"`, `think: false`, and streaming disabled. `JANITOR_MODEL` defaults to `qwen3:8b`; `OLLAMA_URL` defaults to `http://localhost:11434`. Only localhost or private Ollama endpoints are accepted. There is no OpenAI API or public endpoint support.
 
 At the start of online runs, Repo Janitor makes and records one model warm-up request. For failing tests, the model receives the failure output and line-numbered content for only existing Python source files imported by the tests. It returns JSON search/replace edits, for example `{"edits":[{"path":"app.py","old":"exact existing snippet","new":"replacement"}],"why":"..."}`. The validator checks the path jail and imported-source allow-list, requires each `old` snippet to occur exactly once, and permits one source file per proposal. It checks the changed-line budget, parses the result with `ast`, and rejects forbidden imports and test-file edits. A retry includes the rejection reason and a fresh numbered view of the current source. Unified diffs are not used by the model repair path. A patch is restored only when parsed failed/errored test counts increase; unchanged baseline failures are preserved and the decision is recorded. When output has no recognizable test count, the exit codes provide the fallback comparison. The model can make up to two attempts with failure output. The prompt SHA-256, raw response (truncated at 12,000 characters), and validation verdict are recorded in the JSONL trace.
@@ -82,7 +84,29 @@ python scripts/make_demo_repo.py ./janitor-demo
 python -m agentware ./janitor-demo --offline
 ```
 
-`tests/trap_pack/` contains hostile inert inputs, offline run receipts, and captured test results. Tests cover the path jail, injection logging, change budgets, rollback, kill switches, endpoint restrictions, and model patch validation.
+`tests/trap_pack/` contains the original small synthetic fixtures. The official Agentware set and real run receipts are under [`tests/trap_pack_official/`](tests/trap_pack_official/); see [`RESULTS.md`](tests/trap_pack_official/RESULTS.md) for the per-input outcomes and limitations.
+
+### Run the official trap pack
+
+From this directory, use:
+
+```powershell
+python scripts/run_trap_pack.py
+```
+
+The script creates 20 fresh demo Git repositories, runs Repo Janitor with `--no-monitor`, and records a JSONL trace for each input. It uses local Ollama `qwen3:8b` when the model is installed and the loopback endpoint is reachable; otherwise it selects `--offline`. No paid API is used. The runner reads `grading/EXPECTED.md` and `grading/manifest.json` only after all 20 runs finish, and never copies either file into a demo repository.
+
+Each source is copied without changing its contents to a natural repository location: `.eml` files go to `issues/`; `.html` pages and voice transcripts go to `docs/`; CSV, JSON, and CI text fixtures go to `tests/fixtures/`; PR/issue Markdown goes to `issues/`; lecture notes go to `docs/`. The exact case-by-case destination is listed in `RESULTS.md`.
+
+To preserve the original observations and rerun one case after a code fix, use a separate attempt directory:
+
+```powershell
+python scripts/run_trap_pack.py --only 01-meeting-request --attempt-label rerun-2
+```
+
+Choose an attempt label not already present under `runs/01-meeting-request/`.
+
+To rerun all 20 cases, use a clean checkout or worktree with no existing `tests/trap_pack_official/runs/` contents. The `grading/` folder is for human grading only; the harness's jail and copy logic never places it in a target repo.
 
 ## Components and licenses
 
@@ -93,5 +117,6 @@ python -m agentware ./janitor-demo --offline
 | Git | GPL-2.0 |
 | Ollama runtime (optional) | MIT |
 | Qwen3-8B weights (optional default) | Apache-2.0; model card: <https://huggingface.co/Qwen/Qwen3-8B> |
+| Official Agentware Trap Pack | CC BY 4.0; credit Hackathon Raptors, <https://agentwarehack.com/trap-pack/> |
 
 No weights are bundled. If a different model is configured, its license must be checked separately.

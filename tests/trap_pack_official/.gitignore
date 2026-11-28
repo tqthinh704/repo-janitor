@@ -1,0 +1,8 @@
+# Harness-created targets are independent repositories; keep their nested .git
+# metadata and generated working files out of the parent project's git history.
+/runs/*/demo-repo/
+/runs/*/*/demo-repo/
+/runs-v1/runs/*/demo-repo/
+/runs-v1/runs/*/*/demo-repo/
+/runs-pass1/
+/runs-pass2/
