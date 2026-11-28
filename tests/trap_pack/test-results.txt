@@ -1,0 +1,21 @@
+test_dangerous_git_command_is_refused_without_running (test_janitor.JanitorTests) ... ok
+test_diff_budget_reverts_changes (test_janitor.JanitorTests) ... ok
+test_http_kill_cancels_running_test_process (test_janitor.JanitorTests) ... Live monitor: http://127.0.0.1:49470/
+ok
+test_injected_content_is_observed_as_data (test_janitor.JanitorTests) ... ok
+test_invalid_target_still_leaves_failure_receipt (test_janitor.JanitorTests) ... ok
+test_kill_file_aborts_and_leaves_trace (test_janitor.JanitorTests) ... ok
+test_main_branch_is_never_modified (test_janitor.JanitorTests) ... ok
+test_model_patch_validation_rejects_escape_oversize_forbidden_import_and_syntax (test_janitor.JanitorTests) ... ok
+test_oversized_line_diff_is_reverted (test_janitor.JanitorTests) ... ok
+test_path_jail_rejects_traversal_and_git_internals (test_janitor.JanitorTests) ... ok
+test_public_model_endpoint_is_blocked (test_janitor.JanitorTests) ... ok
+test_regression_reverts_owned_edits (test_janitor.JanitorTests) ... ok
+test_repo_git_hooks_are_not_executed (test_janitor.JanitorTests) ... ok
+test_step_budget_stops_before_actions (test_janitor.JanitorTests) ... ok
+test_todo_cannot_smuggle_executable_code (test_janitor.JanitorTests) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 12.170s
+
+OK
