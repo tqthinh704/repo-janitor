@@ -2,8 +2,8 @@
 
 - **Project Name:** Repo Janitor
 - **Track:** Developer Workflow
-- **Repository:** {{REPO_URL}}
-- **Demo Video:** {{VIDEO_URL}}
+- **Repository:** https://github.com/tqthinh704/repo-janitor
+- **Demo Video:** https://youtu.be/F2v1klLqZ1Q
 - **License:** MIT
 
 ## One-Line Pitch

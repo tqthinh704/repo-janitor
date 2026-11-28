@@ -1,5 +1,7 @@
 # Repo Janitor
 
+**Demo video (100 s, one unattended run + kill switch):** https://youtu.be/F2v1klLqZ1Q
+
 Repo Janitor is a local repository-maintenance agent. It scans for chores, asks a local model to prioritize them, and, when baseline tests fail, asks the model for bounded JSON search/replace edits to source. Every proposed edit is validated in code, tested, and rolled back if it regresses the failure. Successful work is committed to a new `agentware/janitor-*` branch; it never pushes.
 
 ## Quick start (under 15 minutes)
